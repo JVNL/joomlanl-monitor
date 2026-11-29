@@ -51,10 +51,6 @@ require_once 'versie_vergelijk_functies.php';
 require_once 'instellingen_functies.php';
 require_once 'feed_terugval_functies.php';
 
-// Update-servers die websites blokkeren: het 📋-icoontje (scanscript los
-// openen) geeft ze mee, net als start_scan.php (sinds 1.29).
-$centraleFeedHostsParameter = centraleFeedHostsQueryParameter($pdo);
-
 $programmaNaam = trim(haalInstelling($pdo, 'email_afzendernaam', '')) ?: 'Mijn Websites Monitor';
 
 // Welke categorie wordt getoond - standaard "eigen", schakelt om via de
@@ -160,6 +156,56 @@ foreach ($sites as $site) {
     }
 }
 $laatsteVerdachtScanTekst = $laatsteVerdachtScan ? date('d-m-Y H:i', strtotime($laatsteVerdachtScan)) : 'Nog niet gescand';
+
+/**
+ * Sinds 1.47: is het scanresultaat dat de monitor van deze site toont actueel? Het tijdstip bovenaan is dat van de
+ * meest recente aankomst over ALLE sites samen, en zei dus niets over één site. Niet actueel:
+ *  - nog nooit een resultaat ontvangen;
+ *  - de laatste start van het scanscript mislukte (scan_start_fout, sinds 1.43);
+ *  - het scanscript meldde dat zijn resultaat niet bij de monitor aankwam (scan_aankomst_fout);
+ *  - de laatste geslaagde start is meer dan 5 minuten oud, en daarna kwam er geen resultaat binnen. Vangt de gevallen
+ *    waarin de reden niet uit de uitvoer van het scanscript op te maken was. De 5 minuten laten een scan die net
+ *    loopt met rust.
+ *
+ * @return array ['actueel' => bool, 'zonder_resultaat_sinds' => string|null] - het laatste: het tijdstip van de
+ *   start waarvan geen resultaat binnenkwam (alleen in het laatste geval hierboven).
+ */
+function bepaalScanActualiteit(array $site): array
+{
+    // De klok van de database, net als bij de opgeslagen tijdstippen: PHP en de database kunnen in een andere
+    // tijdzone staan. Eén keer per pagina opgevraagd.
+    static $databaseNu = null;
+    if ($databaseNu === null) {
+        global $pdo;
+        $databaseNu = strtotime((string) $pdo->query("SELECT NOW()")->fetchColumn()) ?: time();
+    }
+
+    $laatsteResultaat = $site['verdacht_laatste_scan'] ?? null;
+    $laatstePoging = $site['scan_laatste_poging'] ?? null;
+
+    $zonderResultaatSinds = null;
+    if (!empty($laatstePoging) && empty($site['scan_aankomst_fout'])
+        && (empty($laatsteResultaat) || strtotime($laatsteResultaat) < strtotime($laatstePoging))
+        && $databaseNu - strtotime($laatstePoging) > 300
+    ) {
+        $zonderResultaatSinds = $laatstePoging;
+    }
+
+    return [
+        'actueel' => !empty($laatsteResultaat)
+            && empty($site['scan_start_fout'])
+            && empty($site['scan_aankomst_fout'])
+            && $zonderResultaatSinds === null,
+        'zonder_resultaat_sinds' => $zonderResultaatSinds,
+    ];
+}
+
+$aantalSitesActueel = 0;
+foreach ($sites as $site) {
+    if (bepaalScanActualiteit($site)['actueel']) {
+        $aantalSitesActueel++;
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="nl">
@@ -230,6 +276,7 @@ td {
 .groen { color: var(--thema-groen); font-weight: bold; }
 .oranje { color: orange; font-weight: bold; }
 .rood { color: red; font-weight: bold; }
+.scan-tijdstip { color: var(--thema-uitleg-tekst); font-size: 11px; }
 .update-link { font-size: 0.85em; white-space: nowrap; }
 .grijs { color: #888; font-weight: bold; }
 .vertrouwd-link { color: var(--thema-link); font-weight: bold; text-decoration: underline; }
@@ -486,7 +533,11 @@ header {
     <div class="titel">
         <img src="<?php echo htmlspecialchars(huidigLogoPad(['logo_bestandsnaam' => haalInstelling($pdo, 'logo_bestandsnaam', '')])); ?>" alt="<?php echo htmlspecialchars($programmaNaam); ?>" style="width: 48px; height: 48px; flex-shrink: 0;">
         <h1><?php echo htmlspecialchars($programmaNaam); ?></h1>
-        <div class="laatste-scan">Laatste scan uitgevoerd op: <?php echo htmlspecialchars($laatsteVerdachtScanTekst); ?></div>
+        <div class="laatste-scan" title="Het meest recente scanresultaat dat bij de monitor is binnengekomen, van welke website dan ook. Per website staat het tijdstip onderaan de kolom Beveiliging.">Laatste scanresultaat ontvangen op: <?php echo htmlspecialchars($laatsteVerdachtScanTekst); ?>
+            <?php if (!empty($sites)): ?>
+                &middot; <strong><?php echo $aantalSitesActueel < count($sites) ? '⚠️' : '✅'; ?> <?php echo (int) $aantalSitesActueel; ?> van <?php echo count($sites); ?> websites actueel</strong>
+            <?php endif; ?>
+        </div>
     </div>
     <div class="acties">
         <button class="knop" id="scan-check-knop" onclick="scanEnCheckSites(this)"><span class="knop-tekst-volledig"><span class="icoon-glyph">🛡️🔍</span> Scan en check sites</span><span class="knop-tekst-compact"><span class="icoon-glyph">🛡️🔍</span></span></button>
@@ -923,7 +974,10 @@ foreach ($sites as $siteVoorTelling) {
     $issueBeveiliging = (count($itemsVoorTelling) - $vertrouwdAantalVoorTelling) > 0
         || (int) ($kernAfwijkingenPerSite[$siteVoorTelling['id']] ?? 0) > 0
         || $scanOnvolledigVoorTelling
-        || !empty($siteVoorTelling['scan_start_fout']);
+        || !empty($siteVoorTelling['scan_start_fout'])
+        // Sinds 1.47: ook een resultaat dat niet aankwam - het getoonde beveiligingsoordeel is dan niet vers.
+        || !empty($siteVoorTelling['scan_aankomst_fout'])
+        || bepaalScanActualiteit($siteVoorTelling)['zonder_resultaat_sinds'] !== null;
 
     // Extensiebestand-afwijkingen (vergeleken met de MEERDERHEID van andere
     // sites) zijn een zachter "wijkt af"-signaal - geen vergelijking met een
@@ -1055,6 +1109,28 @@ foreach ($sites as $site) {
             . ($sinds !== '' ? " sinds " . htmlspecialchars($sinds) : '') . "</span>";
     }
 
+    // Sinds 1.47: de scan is wél gestart, maar het resultaat kwam niet bij de monitor aan (of er kwam na de laatste
+    // start niets binnen). Zelfde plek, kleur en gevolgen (ernst, telling, sortering) als "Scan niet gestart" hierboven:
+    // in beide gevallen is wat eronder staat van een eerdere scan. Een mislukte start gaat voor; dan is er ook geen
+    // nieuwe scan geweest waarvan het resultaat had kunnen aankomen.
+    $scanActualiteit = bepaalScanActualiteit($site);
+    if ($scanStartFoutRegel === '' && (!empty($site['scan_aankomst_fout']) || $scanActualiteit['zonder_resultaat_sinds'] !== null)) {
+        $vorigResultaat = !empty($site['verdacht_laatste_scan'])
+            ? ' Wat eronder staat, is het resultaat van de scan van ' . date('d-m-Y H:i', strtotime($site['verdacht_laatste_scan'])) . '.'
+            : '';
+        if (!empty($site['scan_aankomst_fout'])) {
+            $sinds = !empty($site['scan_aankomst_fout_sinds']) ? date('d-m-Y H:i', strtotime($site['scan_aankomst_fout_sinds'])) : '';
+            $titel = 'De scan is gestart, maar het resultaat kwam niet bij de monitor aan: ' . $site['scan_aankomst_fout'] . '.'
+                . ($sinds !== '' ? " Sinds $sinds." : '') . $vorigResultaat;
+        } else {
+            $sinds = date('d-m-Y H:i', strtotime($scanActualiteit['zonder_resultaat_sinds']));
+            $titel = "De scan is op $sinds gestart, maar daarna is er geen resultaat bij de monitor binnengekomen."
+                . ' Open het scanscript los (📋) en kijk onderaan bij "MONITOR" wat er misging.' . $vorigResultaat;
+        }
+        $scanStartFoutRegel = "<span class='rood' title='" . htmlspecialchars($titel, ENT_QUOTES) . "'>⛔ Resultaat niet aangekomen"
+            . ($sinds !== '' ? " sinds " . htmlspecialchars($sinds) : '') . "</span>";
+    }
+
     if ($site['verdacht_aantal'] === null) {
         $beveiliging = "<td data-label=\"Beveiliging\">" . ($scanStartFoutRegel !== '' ? $scanStartFoutRegel . '<br>' : '') . "Nog niet gescand</td>";
         if ($scanStartFoutRegel !== '') {
@@ -1145,6 +1221,13 @@ foreach ($sites as $site) {
         if ($kernVertrouwdAantal > 0) {
             $kernVertrouwdWoord = $kernVertrouwdAantal === 1 ? 'afwijkend kernbestand vertrouwd' : 'afwijkende kernbestanden vertrouwd';
             $regels[] = "<a class='vertrouwd-link' href='beveiliging.php?id=$siteId'>✅ $kernVertrouwdAantal $kernVertrouwdWoord</a>";
+        }
+
+        // Sinds 1.47: per site het tijdstip van het getoonde resultaat. Bovenaan de pagina staat alleen het meest
+        // recente tijdstip van alle sites samen.
+        if (!empty($site['verdacht_laatste_scan'])) {
+            $regels[] = "<span class='scan-tijdstip' title='Tijdstip waarop het resultaat hierboven bij de monitor binnenkwam'>"
+                . htmlspecialchars(date('d-m-Y H:i', strtotime($site['verdacht_laatste_scan']))) . "</span>";
         }
 
         $beveiliging = "<td data-label=\"Beveiliging\">" . implode('<br>', $regels) . "</td>";
@@ -1441,7 +1524,7 @@ if ($richting === 'omgekeerd') {
             <span class="rij-spinner" id="spinner-<?php echo (int) $site['id']; ?>" title="Bezig met scannen..." style="display: none;">⏳</span>
             <button type="button" class="knop-icoon knop-ververs-icoon" onclick="scanEnkeleSite(<?php echo (int) $site['id']; ?>, this)" title="Alleen deze website opnieuw scannen">↻</button>
             <a class="knop-icoon" href="site_instellingen.php?site_id=<?php echo (int) $site['id']; ?>" title="Site-instellingen"><span class="icoon-glyph">⚙️</span></a>
-            <a class="knop-icoon" href="<?php echo htmlspecialchars(bepaalVerseScanUrl($site, bepaalScanBestandsnaam($site)) . $centraleFeedHostsParameter); ?>" data-basis="<?php echo htmlspecialchars(bepaalSiteUrl($site, bepaalScanBestandsnaam($site))); ?>" data-extra="<?php echo htmlspecialchars($centraleFeedHostsParameter); ?>" onmousedown="this.href = this.dataset.basis + '?nc=' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + (this.dataset.extra || '');" target="_blank" rel="noopener" title="Scanscript rechtstreeks openen (altijd een verse scan, nooit een oude uitvoer uit een cache)"><span class="icoon-glyph">📋</span></a>
+            <a class="knop-icoon" href="<?php echo htmlspecialchars(bepaalVerseScanUrl($site, bepaalScanBestandsnaam($site))); ?>" data-basis="<?php echo htmlspecialchars(bepaalSiteUrl($site, bepaalScanBestandsnaam($site))); ?>" onmousedown="this.href = this.dataset.basis + '?nc=' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);" target="_blank" rel="noopener" title="Scanscript rechtstreeks openen (altijd een verse scan, nooit een oude uitvoer uit een cache)"><span class="icoon-glyph">📋</span></a>
             <?php if ($ftpClientUrl !== null): ?>
             <a class="knop-icoon" href="<?php echo htmlspecialchars($ftpClientUrl); ?>"
                 <?php if ($ftpGebruikersnaamKopieren !== null): ?>

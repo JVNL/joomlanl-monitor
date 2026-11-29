@@ -62,7 +62,7 @@ curl_setopt_array($ch, [
 $body = curl_exec($ch);
 $errno = curl_errno($ch);
 $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-curl_close($ch);
+if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
 
 if ($errno !== 0) {
     // Geen verbinding kunnen maken - zegt niets definitiefs, dus geen

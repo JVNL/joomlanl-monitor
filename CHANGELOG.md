@@ -1,5 +1,27 @@
 # Wijzigingslogboek - Mijn Websites Monitor
 
+## 1.47 - 2026-11-29
+
+### Per site zien of het scanresultaat actueel is (`start_scan.php`, `ontvang_scan.php`, `index.php`, `verstuur_notificatie_email.php`, `feed_terugval_functies.php`, `auto_migratie.php`, `help.php`)
+Het scanscript stuurt zijn resultaat zelf naar `ontvang_scan.php`. Kwam dat daar niet aan, dan bleef het vorige resultaat zonder enige melding op de monitor staan: het beveiligingsoordeel, maar ook de extensieversies, zodat een update die al op de site was uitgevoerd nog als "Niet up-to-date" bleef staan. `start_scan.php` kreeg de uitvoer van het scanscript, met daarin wat de monitor antwoordde, al wel binnen, maar keek alleen of het script gestart was. Het tijdstip bovenaan ("Laatste scan uitgevoerd op") was het meest recente van alle sites samen en zei niets over één site.
+
+- `start_scan.php` leest nu ook het blok "=== MONITOR ===" uit de uitvoer: aangekomen, of niet aangekomen met de reden (botbeveiliging van de server van de monitor, de monitor niet bereikbaar, een HTTP-fout, domein onbekend). Ook in de uitvoer van een handmatige scan, achter "gestart (HTTP 200)".
+- Per site bewaard (migratiestap 31): het tijdstip van de laatste geslaagde start (`scan_laatste_poging`) en de reden waarom het resultaat niet aankwam, met de datum van de eerste keer (`scan_aankomst_fout`, `scan_aankomst_fout_sinds`). Elk binnengekomen resultaat wist de melding, ook als de scan niet via de monitor gestart werd.
+- Indexpagina, kolom Beveiliging: bovenaan een rode regel "⛔ Resultaat niet aangekomen sinds ...", met de reden in de tooltip. Ook als de reden niet uit de uitvoer op te maken was, maar er meer dan 5 minuten na de laatste start nog niets binnenkwam. Telt mee als "Aandacht nodig - beveiliging" en in de sortering, net als "⛔ Scan niet gestart".
+- Indexpagina, kolom Beveiliging: onderaan het tijdstip waarop het getoonde resultaat binnenkwam.
+- Bovenaan: "Laatste scanresultaat ontvangen op ... · N van M websites actueel".
+- Notificatiemail (als Beveiliging aanstaat): regel "Scanresultaat niet aangekomen sinds ... (reden), resultaat is van een eerdere scan".
+- Een botbeveiliging die een tussenpagina toont terwijl het verzoek "gecontroleerd" wordt, wordt nu herkend. Dat geldt ook voor het centraal ophalen van update-feeds.
+- Help: uitleg bij de nieuwe melding en het tijdstip bovenaan, met wat je eraan kunt doen.
+
+### Centrale update-servers alleen nog per site meegegeven (`start_scan.php`, `feed_terugval_functies.php`, `index.php`)
+- Bij het starten van een scan krijgt een site in `cf=` alleen nog de centraal opgehaalde update-servers van zijn eigen extensies mee, niet meer de lijst van de hele monitor. Die lijst kwam in de logboeken van elke gescande site terecht, liet zien welke update-servers andere sites gebruiken, en een firewall kon aanslaan op een woord in een hostnaam die niets met de site te maken had.
+- Een site die nog niet eerder gescand is, krijgt niets mee en haalt zijn feeds de eerste keer zelf op. Bij een blokkade gebruikt de monitor de laatst opgehaalde feed, zoals voorheen.
+- Het 📋-icoontje (scanscript los openen) geeft `cf=` helemaal niet meer mee; de URL bevat alleen nog de ververscode `nc=`.
+
+### `curl_close()` alleen nog onder PHP 7
+- `curl_close()` heeft sinds PHP 8.0 geen effect en is in PHP 8.5 deprecated. In de monitorbestanden wordt het nu alleen nog aangeroepen onder PHP 7 (het scanscript deed dit al).
+
 ## 1.46 - 2026-11-17
 
 ### Help opnieuw ingedeeld (`help.php`)

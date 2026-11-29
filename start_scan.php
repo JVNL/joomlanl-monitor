@@ -153,22 +153,74 @@ function haalPhpFoutUitAntwoord(string $inhoud): ?string
     return $m[0];
 }
 
-function startScansParallel(array $sites, int $poging = 1, int $timeoutSeconden = 30): array
+/**
+ * Sinds 1.47: leest uit de uitvoer van het scanscript of het scanresultaat bij de monitor is aangekomen. Het
+ * scanscript stuurt zijn resultaat zelf naar ontvang_scan.php en schrijft in het blok "=== MONITOR ===" wat daarop
+ * terugkwam. Voorheen keek deze pagina alleen of het scanscript gestart was; kwam het resultaat daarna niet aan
+ * (bijv. tegengehouden door een botbeveiliging van de server waarop de monitor draait), dan bleef het vorige
+ * resultaat zonder enige melding op de monitor staan.
+ *
+ * @return array ['status' => 'aangekomen'|'niet_aangekomen'|'onbekend', 'reden' => string|null]
+ *   'onbekend': geen MONITOR-blok in de uitvoer (bijv. een ouder scanscript, of de uitvoer is niet helemaal
+ *   afgewacht) - dan wordt er niets over de aankomst vastgelegd.
+ */
+function bepaalAankomstUitUitvoer(string $inhoud): array
+{
+    $positie = strpos($inhoud, '=== MONITOR ===');
+    if ($positie === false) {
+        return ['status' => 'onbekend', 'reden' => null];
+    }
+    $blok = substr($inhoud, $positie);
+
+    if (strpos($blok, 'Naar monitor gestuurd') !== false) {
+        return ['status' => 'aangekomen', 'reden' => null];
+    }
+    if (strpos($blok, 'kon monitor niet bereiken') !== false) {
+        $detail = preg_match('/kon monitor niet bereiken \(([^)\n]{1,200})\)/', $blok, $m) ? ' (' . $m[1] . ')' : '';
+        return ['status' => 'niet_aangekomen', 'reden' => 'de website kon de monitor niet bereiken' . $detail];
+    }
+    if (preg_match('/monitor gaf HTTP (\d+) terug/', $blok, $m)) {
+        return ['status' => 'niet_aangekomen', 'reden' => 'de monitor weigerde het resultaat (HTTP ' . $m[1] . ')'];
+    }
+    if (stripos($blok, 'Domein niet in monitor-database') !== false) {
+        return ['status' => 'niet_aangekomen', 'reden' => 'de monitor herkende het domein van de website niet'];
+    }
+    if (strpos($blok, 'Onverwacht antwoord van monitor') !== false) {
+        $antwoord = substr($blok, (int) strpos($blok, 'Onverwacht antwoord van monitor'));
+        $bot = herkenBotBeveiligingsPagina(preg_replace('/^[^\n]*\n\s*/', '', $antwoord));
+        return [
+            'status' => 'niet_aangekomen',
+            'reden'  => $bot !== null
+                ? 'tegengehouden op de server van de monitor (' . $bot . ')'
+                : 'de monitor gaf een onverwacht antwoord',
+        ];
+    }
+
+    return ['status' => 'onbekend', 'reden' => null];
+}
+
+/**
+ * @param array $aankomst (uitvoer, per index) de aankomst van het scanresultaat, zie bepaalAankomstUitUitvoer() -
+ *   alleen gevuld voor sites waar het scanscript gestart is (sinds 1.47).
+ */
+function startScansParallel(array $sites, int $poging = 1, int $timeoutSeconden = 30, array &$aankomst = []): array
 {
     // Update-servers die websites blokkeren (bijv. de botbeveiliging van
     // SiteGround bij Balbooa) haalt de monitor centraal op; het scanscript
     // krijgt ze mee als "niet zelf opvragen" (sinds 1.29, zie
-    // feed_terugval_functies.php). Eén keer per verzoek bepalen.
-    static $centraleFeedHostsParameter = null;
+    // feed_terugval_functies.php). Sinds 1.47 per site: alleen de centrale
+    // servers van de eigen extensies van die site. Eén keer per verzoek
+    // bepalen; een herhaalpoging gebruikt een deel van dezelfde sites.
+    static $centraleFeedHostsPerSite = null;
     // Sinds 1.29: per feed van zo'n server mag hooguit eens per 12 uur
     // één site (bij toerbeurt) de feed toch zelf ophalen en doorgeven aan
     // de monitor (?cfp=...). Bij de eerste aanroep bepaald voor alle sites;
     // een herhaalpoging hergebruikt dezelfde toewijzing.
     static $proefFeedsPerDomein = [];
-    if ($centraleFeedHostsParameter === null) {
+    if ($centraleFeedHostsPerSite === null) {
         global $pdo;
-        $centraleFeedHostsParameter = centraleFeedHostsQueryParameter($pdo);
-        if ($centraleFeedHostsParameter !== '') {
+        $centraleFeedHostsPerSite = centraleFeedHostsParametersPerSite($pdo, array_column($sites, 'id'));
+        if (!empty($centraleFeedHostsPerSite)) {
             // "Probeer nu via deze site" op het extensieoverzicht (sinds
             // 1.29): bij een herscan van precies één site met
             // ?proef_nu=1 krijgt die site de feeds direct toegewezen, zonder
@@ -198,7 +250,7 @@ function startScansParallel(array $sites, int $poging = 1, int $timeoutSeconden 
 
         $ch = curl_init();
         curl_setopt_array($ch, [
-            CURLOPT_URL => bepaalVerseScanUrl($site, $bestandsnaam, $verversCode) . $centraleFeedHostsParameter
+            CURLOPT_URL => bepaalVerseScanUrl($site, $bestandsnaam, $verversCode) . ($centraleFeedHostsPerSite[(int) $site['id']] ?? '')
                 . (!empty($proefFeedsPerDomein[$domein]) ? '&cfp=' . implode(',', $proefFeedsPerDomein[$domein]) : ''),
             CURLOPT_HTTPHEADER => ['Cache-Control: no-cache', 'Pragma: no-cache'],
             CURLOPT_HEADERFUNCTION => function ($ch, $regel) use (&$antwoordKoppen, $index) {
@@ -280,10 +332,16 @@ function startScansParallel(array $sites, int $poging = 1, int $timeoutSeconden 
                 . "Sluit het scanscript uit van caching, of hernoem het via Site-instellingen: een nieuwe bestandsnaam is een nieuwe URL, zonder oude cache-invoer.";
         } else {
             $resultaten[$index] = "$domein: gestart (HTTP $httpCode)";
+            // Sinds 1.47: ook of het resultaat bij de monitor is aangekomen. Achter "gestart (...)", zodat de
+            // bestaande herkenning van een geslaagde start hieronder ongewijzigd blijft werken.
+            $aankomst[$index] = bepaalAankomstUitUitvoer((string) $inhoud);
+            if ($aankomst[$index]['status'] === 'niet_aangekomen') {
+                $resultaten[$index] .= ' - ⚠️ resultaat niet aangekomen: ' . $aankomst[$index]['reden'];
+            }
         }
 
         curl_multi_remove_handle($multiHandle, $ch);
-        curl_close($ch);
+        if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
     }
 
     curl_multi_close($multiHandle);
@@ -309,7 +367,7 @@ function startScansParallel(array $sites, int $poging = 1, int $timeoutSeconden 
 
     if (!empty($opnieuwProberen)) {
         sleep(2);
-        $herhaalResultaten = startScansParallel($opnieuwProberen, $poging + 1, 15);
+        $herhaalResultaten = startScansParallel($opnieuwProberen, $poging + 1, 15, $aankomst);
         foreach ($herhaalResultaten as $index => $herhaalRegel) {
             $resultaten[$index] = strpos($herhaalRegel, 'Onverwachte inhoud ontvangen') !== false
                 ? $herhaalRegel // ook de herhaalpoging mislukte - waarschuwing laten staan
@@ -345,7 +403,12 @@ if ($siteId > 0) {
     $sites = $resultaat->fetchAll(PDO::FETCH_ASSOC);
 }
 
-$log = startScansParallel($sites);
+$aankomstPerSite = [];
+// Sinds 1.47: het starttijdstip vastleggen VOOR de scans beginnen, met de klok van de database (dezelfde klok als
+// verdacht_laatste_scan in ontvang_scan.php). Het resultaat komt al binnen terwijl deze pagina nog op de uitvoer
+// wacht; een tijdstip van ná de scans zou dus altijd later zijn dan de aankomst.
+$scanStartTijd = (string) $pdo->query("SELECT NOW()")->fetchColumn();
+$log = startScansParallel($sites, 1, 30, $aankomstPerSite);
 
 // Sinds 1.43: per site bewaren of het scanscript gestart kon worden. Voorheen stond een mislukte start (bv. HTTP 403)
 // alleen in deze uitvoer, die je alleen ziet bij een handmatige scan. De indexpagina toonde dan gewoon het vorige
@@ -354,11 +417,26 @@ $log = startScansParallel($sites);
 zorgVoorScanStartFoutKolommen($pdo);
 $zetFout = $pdo->prepare("UPDATE sites SET scan_start_fout = ?, scan_start_fout_sinds = COALESCE(scan_start_fout_sinds, NOW()) WHERE id = ?");
 $wisFout = $pdo->prepare("UPDATE sites SET scan_start_fout = NULL, scan_start_fout_sinds = NULL WHERE id = ?");
+// Sinds 1.47: per site ook het tijdstip van de laatste geslaagde start, en of het resultaat daarvan bij de monitor
+// aankwam. Een geslaagde aankomst wist de melding ook in ontvang_scan.php; hier wordt hij daarnaast gezet als het
+// scanscript zelf meldt dat het resultaat niet aankwam. Is dat niet uit de uitvoer op te maken ("onbekend"), dan
+// blijft de bestaande melding staan; de indexpagina ziet dan aan de tijdstippen of het resultaat verouderd is.
+zorgVoorScanAankomstKolommen($pdo);
+$zetPoging = $pdo->prepare("UPDATE sites SET scan_laatste_poging = ? WHERE id = ?");
+$zetAankomstFout = $pdo->prepare("UPDATE sites SET scan_aankomst_fout = ?, scan_aankomst_fout_sinds = COALESCE(scan_aankomst_fout_sinds, NOW()) WHERE id = ?");
+$wisAankomstFout = $pdo->prepare("UPDATE sites SET scan_aankomst_fout = NULL, scan_aankomst_fout_sinds = NULL WHERE id = ?");
 foreach ($sites as $index => $site) {
     $regel = $log[$index] ?? '';
     $zonderDomein = substr($regel, strlen($site['domein']) + 2); // "<domein>: " eraf
     if (strpos($zonderDomein, 'gestart (') === 0) {
         $wisFout->execute([(int) $site['id']]);
+        $zetPoging->execute([$scanStartTijd, (int) $site['id']]);
+        $aankomst = $aankomstPerSite[$index] ?? ['status' => 'onbekend', 'reden' => null];
+        if ($aankomst['status'] === 'niet_aangekomen') {
+            $zetAankomstFout->execute([(string) $aankomst['reden'], (int) $site['id']]);
+        } elseif ($aankomst['status'] === 'aangekomen') {
+            $wisAankomstFout->execute([(int) $site['id']]);
+        }
     } else {
         $zetFout->execute([trim(str_replace('⚠️', '', $zonderDomein)), (int) $site['id']]);
     }

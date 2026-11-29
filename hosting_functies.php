@@ -363,7 +363,7 @@ function zoekNetwerkEigenaar(string $ip): array
     $antwoord = curl_exec($ch);
     $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $curlFout = curl_error($ch);
-    curl_close($ch);
+    if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
 
     if ($antwoord === false || $httpCode !== 200) {
         $resultaat['fout'] = 'RIPEstat niet bereikbaar (' . ($curlFout !== '' ? $curlFout : 'HTTP ' . $httpCode) . ')';
@@ -428,7 +428,7 @@ function zoekIpToewijzing(string $ip): array
     ]);
     $antwoord = curl_exec($ch);
     $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
+    if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
 
     if ($antwoord === false || $httpCode !== 200) {
         $resultaat['fout'] = 'IP-toewijzing niet opgehaald';

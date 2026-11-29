@@ -97,6 +97,27 @@ function zorgVoorScanStartFoutKolommen(PDO $pdo): void
 }
 
 /**
+ * Kolommen voor de aankomst van het scanresultaat (migratiestap 31, sinds 1.47). Een scan die wél gestart is, stuurt
+ * zijn resultaat zelf naar ontvang_scan.php; komt dat daar niet aan (bv. tegengehouden door een botbeveiliging van de
+ * server waarop de monitor draait), dan bleef het vorige resultaat voorheen ongemerkt staan.
+ *  - scan_laatste_poging: wanneer start_scan.php het scanscript op de site voor het laatst wél heeft kunnen starten;
+ *  - scan_aankomst_fout(_sinds): waarom het resultaat van die scan niet bij de monitor aankwam, en sinds wanneer.
+ * Ook los aangeroepen vanuit start_scan.php vóór het opslaan, net als zorgVoorScanStartFoutKolommen().
+ */
+function zorgVoorScanAankomstKolommen(PDO $pdo): void
+{
+    if (!kolomBestaat($pdo, 'sites', 'scan_laatste_poging')) {
+        $pdo->exec("ALTER TABLE `sites` ADD COLUMN `scan_laatste_poging` DATETIME NULL DEFAULT NULL");
+    }
+    if (!kolomBestaat($pdo, 'sites', 'scan_aankomst_fout')) {
+        $pdo->exec("ALTER TABLE `sites` ADD COLUMN `scan_aankomst_fout` TEXT NULL DEFAULT NULL AFTER `scan_laatste_poging`");
+    }
+    if (!kolomBestaat($pdo, 'sites', 'scan_aankomst_fout_sinds')) {
+        $pdo->exec("ALTER TABLE `sites` ADD COLUMN `scan_aankomst_fout_sinds` DATETIME NULL DEFAULT NULL AFTER `scan_aankomst_fout`");
+    }
+}
+
+/**
  * Genummerde migratiestappen. Elke stap krijgt de $pdo-verbinding mee, en
  * moet zelf idempotent zijn (mag geen fout geven als 'm per ongeluk twee
  * keer draait).
@@ -680,6 +701,14 @@ function haalMigraties(): array
             if (tabelBestaat($pdo, 'instellingen')) {
                 $pdo->prepare("DELETE FROM `instellingen` WHERE sleutel = ?")->execute(['catalogus_github_token']);
             }
+        },
+
+        // ----------------------------------------------------------------
+        // Stap 31 (versie 1.47): per site bijhouden wanneer de laatste scan
+        // gestart is en of het resultaat daarvan bij de monitor aankwam.
+        // ----------------------------------------------------------------
+        31 => function (PDO $pdo) {
+            zorgVoorScanAankomstKolommen($pdo);
         },
 
     ];

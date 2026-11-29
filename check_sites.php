@@ -227,7 +227,7 @@ function controleerSitesParallel(array $sites): array
         ];
 
         curl_multi_remove_handle($multiHandle, $ch);
-        curl_close($ch);
+        if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
     }
 
     curl_multi_close($multiHandle);

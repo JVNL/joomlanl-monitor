@@ -5,4 +5,4 @@
 // te verwarren met Joomla-versies van de gemonitorde sites). Getoond op de
 // monitorpagina en de configuratiepagina. Ophogen bij elke release.
 
-define('MONITOR_VERSIE', '1.46');
+define('MONITOR_VERSIE', '1.47');

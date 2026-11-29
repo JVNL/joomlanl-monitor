@@ -150,7 +150,7 @@ function ftpUploadViaCurlFallback(
     $gelukt = curl_exec($ch);
     $curlFoutmelding = $gelukt === false ? curl_error($ch) : null;
 
-    curl_close($ch);
+    if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
 
     if ($gelukt === false) {
         // Laatste redmiddel: actieve modus proberen. Bij passieve modus
@@ -183,7 +183,7 @@ function ftpUploadViaCurlFallback(
 
         $geluktActief = curl_exec($chActief);
         $curlFoutmeldingActief = $geluktActief === false ? curl_error($chActief) : null;
-        curl_close($chActief);
+        if (PHP_VERSION_ID < 80000) { curl_close($chActief); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
         fclose($stream);
 
         if ($geluktActief === false) {

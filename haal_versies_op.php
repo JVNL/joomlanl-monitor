@@ -122,7 +122,7 @@ function haalUrlsParallelMetDiagnose(array $urls, int $timeoutSeconden = 15): ar
         }
 
         curl_multi_remove_handle($multiHandle, $ch);
-        curl_close($ch);
+        if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
     }
 
     curl_multi_close($multiHandle);
@@ -172,7 +172,7 @@ function haalUrlMetDiagnose(string $url, int $timeoutSeconden = 10): array
     $curlErrno = curl_errno($ch);
     $curlError = curl_error($ch);
     $httpCode  = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
+    if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
 
     // Sommige servers (bijv. Balbooa's update-feeds) geven om onduidelijke
     // redenen een andere 2xx-status terug dan 200 (bijv. 202 Accepted),

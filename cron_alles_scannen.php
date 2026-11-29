@@ -45,7 +45,7 @@ function roepStapAan(string $url): string
     ]);
     $resultaat = curl_exec($ch);
     $fout      = curl_error($ch);
-    curl_close($ch);
+    if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
 
     if ($resultaat === false) {
         return "(kon niet worden aangeroepen: $fout)";

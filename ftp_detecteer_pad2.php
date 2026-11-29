@@ -112,7 +112,7 @@ function haalMaplijstMetTerugval($conn, string $pad, string $host, int $poort, s
 
     $resultaat = curl_exec($ch);
     $curlFout = curl_error($ch);
-    curl_close($ch);
+    if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
 
     if ($resultaat === false || trim($resultaat) === '') {
         // Laatste redmiddel: actieve modus proberen (zie
@@ -181,7 +181,7 @@ function haalMaplijstViaCurlActief(string $pad, string $host, int $poort, string
     }
 
     $resultaat = curl_exec($ch);
-    curl_close($ch);
+    if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
 
     if ($resultaat === false || trim($resultaat) === '') {
         return false;

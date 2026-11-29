@@ -627,7 +627,7 @@ h4 {
 <details class="hoofdstuk" id="statussen">
     <summary><h2>9. De monitorpagina</h2></summary>
     <div class="hoofdstuk-inhoud">
-    <p>Bovenaan staan de tabbladen per categorie (hoofdstuk 3) en een samenvattingsbalk met het aantal sites dat aandacht nodig heeft. Daarna één rij per site. Voor elke domeinnaam staat het favicon van de site (link naar de website); de domeinnaam zelf linkt naar de beheeromgeving, met het eventuele geheime woord uit het admin-pad.</p>
+    <p>Bovenaan staan de tabbladen per categorie (hoofdstuk 3) en een samenvattingsbalk met het aantal sites dat aandacht nodig heeft. Naast de naam van de monitor staat het tijdstip van het <strong>laatst ontvangen scanresultaat</strong>, van welke site dan ook, met daarachter hoeveel sites een actueel resultaat tonen ("31 van 33 websites actueel"). Een site telt niet als actueel als hij nog nooit een resultaat heeft opgeleverd, als de laatste scan niet gestart kon worden, of als het resultaat van de laatste scan niet bij de monitor is aangekomen. Daarna één rij per site. Voor elke domeinnaam staat het favicon van de site (link naar de website); de domeinnaam zelf linkt naar de beheeromgeving, met het eventuele geheime woord uit het admin-pad.</p>
 
     <h3>Kolommen en statussen</h3>
     <table>
@@ -637,7 +637,7 @@ h4 {
         <tr><td>PHP</td><td>Zie hieronder.</td></tr>
         <tr><td>SSL status</td><td>Aantal dagen tot het certificaat verloopt; oranje/rood als dat weinig wordt.</td></tr>
         <tr><td>Extensies</td><td><span class="badge badge-groen">Up-to-date</span> alle extensies van derden bevestigd bij. <span class="badge badge-rood">Niet up-to-date</span> minstens één nieuwere versie beschikbaar; de link <strong>"→ updates"</strong> erachter opent meteen de updatepagina in de beheeromgeving van de site. <span class="badge badge-grijs">Deels onbekend</span> niets verouderd, maar ook niet alles bevestigd. <span class="badge badge-grijs">Onbekend</span> geen nieuwste versie te bepalen. <span class="badge badge-grijs">Geen Joomla</span> op de plek van de site staat geen Joomla (meer), bijv. na omzetten naar een statische pagina; de beveiligingsscan loopt gewoon door. Is er iets te melden, dan staat eronder een uitsplitsing als <code>2 verouderd, 3 onbekend</code>.</td></tr>
-        <tr><td>Beveiliging</td><td>Het aantal niet-vertrouwde verdachte items van de laatste scan; "🟢 Schoon" als er niets openstaat (pas na een volledige scan). <strong>"⏳ Scan afgerond voor N%"</strong>: de scan was niet volledig (hoofdstuk 16). <strong>"⛔ Scan niet gestart (HTTP 403) sinds ..."</strong>: bij de laatste poging kon het scanscript niet gestart worden; wat eronder staat is van een eerdere scan. Beweeg met de muis erover voor de precieze reden.</td></tr>
+        <tr><td>Beveiliging</td><td>Het aantal niet-vertrouwde verdachte items van de laatste scan; "🟢 Schoon" als er niets openstaat (pas na een volledige scan). <strong>"⏳ Scan afgerond voor N%"</strong>: de scan was niet volledig (hoofdstuk 16). <strong>"⛔ Scan niet gestart (HTTP 403) sinds ..."</strong>: bij de laatste poging kon het scanscript niet gestart worden; wat eronder staat is van een eerdere scan. <strong>"⛔ Resultaat niet aangekomen sinds ..."</strong>: de scan is wel gestart, maar het resultaat kwam niet bij de monitor aan (hoofdstuk 16); ook hier is wat eronder staat van een eerdere scan. Beweeg met de muis erover voor de precieze reden. Onderaan staat het tijdstip waarop het getoonde resultaat binnenkwam.</td></tr>
         <tr><td>🗂️</td><td>Bestandsafwijkingen: extensiebestanden die afwijken van je andere sites (hoofdstuk 12). Een zachter signaal dan Beveiliging, daarom oranje.</td></tr>
     </table>
 
@@ -898,6 +898,16 @@ h4 {
 
     <h3>"⛔ Scan niet gestart" bij een site</h3>
     <p>Bij de laatste poging kon het scanscript niet gestart worden; het resultaat eronder is van een eerdere scan. Beweeg met de muis over de melding voor de reden. Een HTTP-code wijst meestal op een van de problemen hieronder (403, 301, 406). De melding verdwijnt bij de eerstvolgende geslaagde start.</p>
+
+    <h3>"⛔ Resultaat niet aangekomen" bij een site</h3>
+    <p>Het scanscript is gestart en heeft de site gescand, maar het resultaat kwam niet bij de monitor aan. Het scanscript stuurt zijn resultaat zelf naar de monitor; wat daarop terugkwam, staat onderaan de scanuitvoer (📋) bij "=== MONITOR ===". Zolang het resultaat niet aankomt, toont de monitor voor die site de stand van de laatste scan die wel aankwam: ook het beveiligingsoordeel en de extensieversies. Een update die je intussen op de site hebt uitgevoerd, staat dan dus nog als "Niet up-to-date". Beweeg met de muis over de melding voor de reden:</p>
+    <ul>
+        <li><strong>Tegengehouden op de server van de monitor (botbeveiliging ...)</strong> - de hostingpartij van de monitor laat het verzoek van de site eerst een controlepagina passeren, wat een script niet kan. Dit gebeurt per server van de sites: andere sites komen vaak gewoon door. Vraag de hostingpartij van de monitor waarom verzoeken van die server worden tegengehouden.</li>
+        <li><strong>De website kon de monitor niet bereiken</strong> - een time-out of verbindingsfout tussen de server van de site en de monitor.</li>
+        <li><strong>De monitor weigerde het resultaat (HTTP ...)</strong> - meestal een firewall op de server van de monitor.</li>
+        <li><strong>Geen reden bekend</strong> - na de laatste start is er geen resultaat binnengekomen, maar de reden stond niet in de uitvoer. Open het scanscript los (📋) en kijk onderaan.</li>
+    </ul>
+    <p>De melding verdwijnt zodra er weer een resultaat van de site binnenkomt.</p>
 
     <h3>Een site geeft plotseling 403 (offline) op alles</h3>
     <p>Meestal een beveiligingsextensie die het IP-adres van de monitor blokkeert, omdat de scans op verdacht verkeer lijken. Zet het IP-adres van de monitor bij de uitzonderingen (<a href="#admin-tools">hoofdstuk 5</a>, stap 4).</p>

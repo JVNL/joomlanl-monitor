@@ -152,6 +152,10 @@ foreach ($sites as $site) {
             $kort = preg_match('/\(HTTP (\d+)\)/', $site['scan_start_fout'], $m) ? "HTTP {$m[1]}" : 'fout';
             $sinds = !empty($site['scan_start_fout_sinds']) ? ' sinds ' . date('d-m-Y H:i', strtotime($site['scan_start_fout_sinds'])) : '';
             $regels[] = "Beveiliging - Scan kon niet gestart worden ($kort)$sinds, resultaat is van een eerdere scan";
+        } elseif (!empty($site['scan_aankomst_fout'])) {
+            // Sinds 1.47: scan wel gestart, maar het resultaat kwam niet bij de monitor aan.
+            $sinds = !empty($site['scan_aankomst_fout_sinds']) ? ' sinds ' . date('d-m-Y H:i', strtotime($site['scan_aankomst_fout_sinds'])) : '';
+            $regels[] = "Beveiliging - Scanresultaat niet aangekomen$sinds (" . $site['scan_aankomst_fout'] . "), resultaat is van een eerdere scan";
         }
     }
 

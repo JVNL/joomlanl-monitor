@@ -36,7 +36,7 @@
 //
 // Wordt gebruikt door ontvang_scan.php (direct bij het ontvangen van een
 // scan, alleen voor die site), haal_versies_op.php (vangnet voor alle
-// sites), start_scan.php / index.php (welke servers het scanscript moet
+// sites), start_scan.php (welke servers het scanscript moet
 // overslaan) en extensies.php (overzicht). Vereist versie_vergelijk_functies.php
 // (isJoomlaKernExtensie() e.d.) voor isKandidaatVoorFeedTerugval().
 
@@ -250,13 +250,61 @@ function haalCentraleFeedHostLijst(PDO $pdo): array
 }
 
 /**
- * Queryparameter voor de scan-URL ("&cf=host1,host2"), of '' als er geen
- * centrale servers zijn.
+ * Queryparameter voor de scan-URL ("&cf=host1,host2") per site, of '' als
+ * die site geen feeds van centrale servers gebruikt. Sinds 1.47 krijgt elke
+ * site alleen de centrale servers van zijn EIGEN extensies mee (volgens
+ * site_alle_extensies), niet meer de lijst van de hele monitor: die kwam in
+ * de logboeken van elke gescande site terecht, verraadde welke update-servers
+ * andere sites gebruiken en kon een WAF laten aanslaan op een woord in een
+ * hostnaam die met die site niets te maken had.
+ * Een site die nog nooit gescand is, krijgt niets mee en haalt zijn feeds de
+ * eerste keer zelf op; bij een blokkade valt de monitor terug op de bewaarde
+ * feed (zie punt 4 bovenaan).
+ *
+ * @return array<int,string> [site_id => '&cf=...']
  */
-function centraleFeedHostsQueryParameter(PDO $pdo): string
+function centraleFeedHostsParametersPerSite(PDO $pdo, array $siteIds): array
 {
-    $hosts = haalCentraleFeedHostLijst($pdo);
-    return empty($hosts) ? '' : '&cf=' . rawurlencode(implode(',', $hosts));
+    $parameters = [];
+    try {
+        $centraleHosts = haalCentraleFeedHostLijst($pdo);
+        $siteIds = array_values(array_unique(array_filter(array_map('intval', $siteIds))));
+        if (empty($centraleHosts) || empty($siteIds)) {
+            return [];
+        }
+
+        $plaatsen = implode(',', array_fill(0, count($siteIds), '?'));
+        $stmt = $pdo->prepare("
+            SELECT DISTINCT site_id, update_feed_url
+            FROM site_alle_extensies
+            WHERE site_id IN ($plaatsen)
+              AND update_feed_url IS NOT NULL AND update_feed_url != ''
+        ");
+        $stmt->execute($siteIds);
+
+        $hostsPerSite = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $rij) {
+            $host = feedHostVanUrl(trim($rij['update_feed_url']));
+            if ($host === '') {
+                continue;
+            }
+            foreach ($centraleHosts as $centraal) {
+                if ($host === $centraal || substr($host, -strlen('.' . $centraal)) === '.' . $centraal) {
+                    $hostsPerSite[(int) $rij['site_id']][$centraal] = true;
+                    break;
+                }
+            }
+        }
+
+        foreach ($hostsPerSite as $siteId => $hosts) {
+            $hosts = array_keys($hosts);
+            sort($hosts);
+            $parameters[$siteId] = '&cf=' . rawurlencode(implode(',', $hosts));
+        }
+    } catch (\Throwable $e) {
+        return []; // nooit het starten van een scan laten mislukken hierdoor
+    }
+    return $parameters;
 }
 
 /**
@@ -282,6 +330,15 @@ function herkenBotBeveiligingsPagina(string $inhoud): ?string
     }
     if (stripos($begin, 'sucuri') !== false && stripos($begin, 'firewall') !== false) {
         return 'Sucuri-firewall';
+    }
+    // Sinds 1.47: een algemene tussenpagina die de bezoeker laat wachten terwijl het verzoek "gecontroleerd" wordt,
+    // en die zichzelf met JavaScript ververst of een verborgen formulier verstuurt. Een server-naar-server-verzoek
+    // (curl) kan dat niet, en komt dus nooit voorbij zo'n pagina. De kenmerkende tekst staat soms pas na een groot
+    // stijl- of logoblok, daarom hier in de hele inhoud gezocht.
+    if (stripos($begin, '<title>One moment, please') !== false
+        || stripos($inhoud, 'request is being verified') !== false
+    ) {
+        return 'botbeveiliging van de hostingpartij';
     }
 
     return null;
@@ -466,7 +523,7 @@ function haalFeedsOpVoorTerugval(array $urls, int $timeoutSeconden = FEED_TERUGV
         }
 
         curl_multi_remove_handle($multiHandle, $ch);
-        curl_close($ch);
+        if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
     }
 
     curl_multi_close($multiHandle);

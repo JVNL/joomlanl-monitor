@@ -201,6 +201,16 @@ if ($stmt->rowCount() === 0) {
     echo "Waarschuwing: geen site gevonden in database met domein '$domeinVoorVergelijk'.";
 } else {
     echo "OK: scanresultaat opgeslagen voor $domeinVoorVergelijk ($aantal verdachte item(s)).";
+
+    // Sinds 1.47: het resultaat is aangekomen, dus een eerdere melding "resultaat niet aangekomen" klopt niet meer
+    // (zie start_scan.php). Ook als de scan niet via de monitor gestart is, bijv. door het scanscript los te openen.
+    // Een eigen try: op een database waarin migratiestap 31 nog niet is uitgevoerd, mag dit het opslaan niet hinderen.
+    try {
+        $pdo->prepare("UPDATE sites SET scan_aankomst_fout = NULL, scan_aankomst_fout_sinds = NULL WHERE domein = ?")
+            ->execute([$domeinVoorVergelijk]);
+    } catch (\Throwable $e) {
+        // Kolom bestaat nog niet - wordt bij het openen van de indexpagina aangemaakt.
+    }
 }
 
 // --------------------------------------------------------------------

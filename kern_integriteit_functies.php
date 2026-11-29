@@ -109,7 +109,7 @@ function downloadOfficieelJoomlaPakket(string $kernversie, string $basisUrl = 'h
         $gelukt = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $curlFout = curl_error($ch);
-        curl_close($ch);
+        if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
         fclose($fh);
 
         if ($gelukt && $httpCode === 200 && filesize($tmpBestand) >= 100000) {

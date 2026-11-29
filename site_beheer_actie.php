@@ -120,7 +120,7 @@ function verstuurBeheerVerzoek(string $url, array $body): array
     $curlErrno = curl_errno($ch);
     $curlFout = curl_error($ch);
     $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
+    if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
 
     return ['antwoord' => $antwoord, 'curl_errno' => $curlErrno, 'curl_fout' => $curlFout, 'http_code' => $httpCode, 'kent_padcodering' => $kentPadCodering];
 }

@@ -7814,8 +7814,7 @@ function stuurScanresultaatNaarMonitor(string $json, int $maxSeconden): array
     }
     $lichaam = base64_encode($lichaam);
 
-    $ch = curl_init('__MONITOR_BASIS_URL__/ontvang_scan.php');
-    curl_setopt_array($ch, [
+    return doeMonitorVerzoek('__MONITOR_BASIS_URL__/ontvang_scan.php', [
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_POST => true,
         CURLOPT_POSTFIELDS => $lichaam,
@@ -7825,17 +7824,46 @@ function stuurScanresultaatNaarMonitor(string $json, int $maxSeconden): array
         CURLOPT_TIMEOUT => $maxSeconden,
         CURLOPT_SSL_VERIFYPEER => false,
     ]);
+}
 
-    $antwoord = curl_exec($ch);
-    $resultaat = [
-        'antwoord' => $antwoord,
-        'errno' => curl_errno($ch),
-        'fout' => curl_error($ch),
-        'http' => (int) curl_getinfo($ch, CURLINFO_HTTP_CODE),
-        'seconden' => round((float) curl_getinfo($ch, CURLINFO_TOTAL_TIME), 1),
-    ];
-    if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
+/**
+ * Sinds 1.48: verzoeken van dit scanscript naar zijn eigen monitor gaan eerst via IPv4.
+ *
+ * Aanleiding: de serverbeveiliging (Imunify) van de server waarop een monitor draait, zette de IPv6-adressen van
+ * de servers van een hostingpartij af en toe op "even controleren" en gaf dan een "One moment, please"-pagina
+ * terug in plaats van ontvang_scan.php. Een script komt nooit door zo'n controle; via IPv4 kwamen dezelfde
+ * verzoeken gewoon aan. Kan er via IPv4 geen verbinding worden gemaakt (geen IPv4-adres bij de site of de
+ * monitor), dan volgt één poging op de gewone manier.
+ *
+ * @return array{antwoord: string|false, errno: int, fout: string, http: int, seconden: float}
+ */
+function doeMonitorVerzoek(string $url, array $opties): array
+{
+    $pogingen = defined('CURLOPT_IPRESOLVE') ? [CURL_IPRESOLVE_V4, CURL_IPRESOLVE_WHATEVER] : [null];
+    $resultaat = [];
+    foreach ($pogingen as $ipResolve) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, $opties);
+        if ($ipResolve !== null) {
+            curl_setopt($ch, CURLOPT_IPRESOLVE, $ipResolve);
+        }
+        $antwoord = curl_exec($ch);
+        $resultaat = [
+            'antwoord' => $antwoord,
+            'errno' => curl_errno($ch),
+            'fout' => curl_error($ch),
+            'http' => (int) curl_getinfo($ch, CURLINFO_HTTP_CODE),
+            'seconden' => round((float) curl_getinfo($ch, CURLINFO_TOTAL_TIME), 1),
+        ];
+        if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
 
+        // Alleen opnieuw als er via IPv4 geen verbinding kwam: 6 = naam niet op te lossen (geen IPv4-adres),
+        // 7 = geen verbinding, 45 = netwerkinterface niet bruikbaar. Bij elke andere uitkomst, ook een time-out
+        // tijdens het versturen, blijft het bij deze poging.
+        if ($ipResolve !== CURL_IPRESOLVE_V4 || !in_array($resultaat['errno'], [6, 7, 45], true)) {
+            break;
+        }
+    }
     return $resultaat;
 }
 
@@ -7994,18 +8022,14 @@ function probeerZelfBijTeWerken(string $domein): bool
  */
 function doeZelfBijwerkVerzoek(array $payload): ?array
 {
-    $ch = curl_init('__MONITOR_BASIS_URL__/haal_scanscript_update.php');
-    curl_setopt_array($ch, [
+    $antwoord = doeMonitorVerzoek('__MONITOR_BASIS_URL__/haal_scanscript_update.php', [
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_POST => true,
         CURLOPT_POSTFIELDS => json_encode($payload),
         CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
         CURLOPT_TIMEOUT => 15,
         CURLOPT_SSL_VERIFYPEER => false,
-    ]);
-
-    $antwoord = curl_exec($ch);
-    if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
+    ])['antwoord'];
 
     if ($antwoord === false) {
         return null;

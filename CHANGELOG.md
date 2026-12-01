@@ -1,5 +1,12 @@
 # Wijzigingslogboek - Mijn Websites Monitor
 
+## 1.48 - in ontwikkeling
+
+### Scanscript stuurt naar de monitor eerst via IPv4 (`scan_template.php`)
+- De serverbeveiliging van de server waarop een monitor draait, zette de IPv6-adressen van de servers van een hostingpartij af en toe op "even controleren" en gaf dan een tussenpagina ("One moment, please") terug in plaats van `ontvang_scan.php`. Een script komt nooit door zo'n controle, waardoor het resultaat niet aankwam; via IPv4 kwamen dezelfde verzoeken gewoon aan.
+- Het versturen van het scanresultaat en de controle op een nieuwe versie van het scanscript gaan daarom eerst via IPv4. Kan er via IPv4 geen verbinding worden gemaakt (de site of de monitor heeft geen IPv4-adres), dan volgt één poging op de gewone manier.
+- Geldt na één scan voor alle sites, via het zelf-bijwerkmechanisme van het scanscript.
+
 ## 1.47 - 2026-11-29
 
 ### Per site zien of het scanresultaat actueel is (`start_scan.php`, `ontvang_scan.php`, `index.php`, `verstuur_notificatie_email.php`, `feed_terugval_functies.php`, `auto_migratie.php`, `help.php`)

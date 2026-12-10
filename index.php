@@ -50,6 +50,7 @@ require_once 'verdacht_functies.php';
 require_once 'versie_vergelijk_functies.php';
 require_once 'instellingen_functies.php';
 require_once 'feed_terugval_functies.php';
+require_once 'uitbreidingen_functies.php';
 
 $programmaNaam = trim(haalInstelling($pdo, 'email_afzendernaam', '')) ?: 'Mijn Websites Monitor';
 
@@ -1035,9 +1036,9 @@ foreach ($sites as $siteVoorTelling) {
     </div>
     <div class="overzicht-knoppen">
         <a class="knop" href="hosting_overzicht.php?categorie=<?php echo urlencode($categorie); ?>" title="Per website: hostingpartij, server en IP-adres (live opgezocht)"><span class="icoon-glyph">🖥️</span> Hostingoverzicht</a>
-        <?php if (is_file(__DIR__ . '/uitbreidingen/updates/updates.php')): ?>
-            <a class="knop" href="uitbreidingen/updates/updates.php"><span class="icoon-glyph">📦</span> Updates</a>
-        <?php endif; ?>
+        <?php foreach (zoekUitbreidingen() as $uitbreiding): ?>
+            <a class="knop" href="<?php echo htmlspecialchars($uitbreiding['url'] . '?categorie=' . urlencode((string) $categorie)); ?>"><span class="icoon-glyph"><?php echo htmlspecialchars($uitbreiding['icoon']); ?></span> <?php echo htmlspecialchars($uitbreiding['knop']); ?></a>
+        <?php endforeach; ?>
     </div>
 </div>
 
@@ -1485,6 +1486,10 @@ if ($richting === 'omgekeerd') {
 }
 ?>
 
+<?php
+// Sinds 1.49: uitbreidingen mogen een extra regel in de kolom Website leveren (zie uitbreidingKolommenWebsite()).
+$uitbreidingKolomWebsite = uitbreidingKolommenWebsite($pdo);
+?>
 <?php foreach ($weergaveRijen as $rij): ?>
 
 <?php
@@ -1512,7 +1517,7 @@ if ($richting === 'omgekeerd') {
         </a>
         <a class="domein-link" href="<?php echo htmlspecialchars($adminUrl); ?>" target="_blank" title="Inloggen als admin"><?php echo htmlspecialchars($site['domein'] ?? ''); ?></a>
     </td>
-    <td data-label="Website" class="<?php echo $websiteClass; ?>"><?php echo $websiteStatus; ?></td>
+    <td data-label="Website" class="<?php echo $websiteClass; ?>"><?php echo $websiteStatus; ?><?php echo $uitbreidingKolomWebsite[(int) ($site['id'] ?? 0)] ?? ''; ?></td>
     <td data-label="Joomla"><?php echo $joomlaCel; ?></td>
     <td data-label="PHP"><?php echo $phpCel; ?></td>
     <td data-label="SSL status" class="<?php echo $sslClass; ?>"><?php echo htmlspecialchars($sslStatus); ?></td>

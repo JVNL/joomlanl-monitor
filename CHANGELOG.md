@@ -1,6 +1,38 @@
 # Wijzigingslogboek - Mijn Websites Monitor
 
-## 1.48 - in ontwikkeling
+## 1.49 - 2026-12-10
+
+### Eerst op de gewone manier versturen, IPv4 alleen als terugval (`scan_template.php`)
+- Sinds 1.48 stuurde het scanscript zijn resultaat (en de controle op een nieuwe versie) altijd eerst via IPv4. Een hostingpartij begrenst verzoeken via IPv4 tot ongeveer 1 per 2 seconden per IP-adres, met een blokkade van een uur (HTTP 429); via IPv6 niet. Alle sites op een server delen één IPv4-adres, dus bij "Scan en check sites" kwamen de resultaten van een monitor bij die hostingpartij niet meer aan.
+- Nu gaat het eerst op de gewone manier (IPv6 als site en monitor dat allebei hebben). Alleen als dat via IPv6 mislukt (curl-fout, HTTP-status buiten 200-299, of een HTML-pagina van een beveiliging in plaats van het antwoord van de monitor), volgt één poging via IPv4. Zo blijft ook de situatie werken waarvoor 1.48 IPv4 eerst zette.
+- In de regel "Verbinding:" staat het als er eerst een mislukte poging via IPv6 was.
+- **Bij het bijwerken naar 1.49:** op een monitor waar het IPv4-adres van de sites al geblokkeerd is, kan een scanscript van 1.48 zichzelf niet bijwerken (ook de controle op een nieuwe versie gaat bij 1.48 via IPv4). Stuur dan na de update het scanscript opnieuw naar de sites (Configuratie → Site-scanscript), of wacht een uur zonder scans tot de blokkade verlopen is.
+
+### Via welk adres het resultaat naar de monitor ging (`scan_template.php`, `start_scan.php`)
+- In het blok "=== MONITOR ===" van de scanuitvoer staat nu een regel "Verbinding: IPv4/IPv6, vanaf <adres site> naar <adres monitor>". Houdt een firewall of botbeveiliging op de server van de monitor het resultaat tegen, dan is dat het adres dat de hostingpartij van de monitor moet vrijgeven. Het uitgaande adres van een server kan afwijken van het adres van de website in het hostingoverzicht.
+- Bij "⛔ Resultaat niet aangekomen" staat dat adres ook in de reden (tooltip).
+- Weigert de server van de monitor het resultaat met een HTTP-fout, dan staat in de uitvoer van "Scan en check sites" ook een stukje van het antwoord (bv. "429 Too Many Requests"), zodat te zien is wie het weigerde.
+
+### Duur per site bij het starten van de scans (`start_scan.php`)
+- Achter elke site staat hoe lang het aanroepen van het scanscript duurde, en onderaan de totale duur. Zo is te zien welke site een scan van alle sites ophoudt.
+
+### Minder onvolledige scans op een trage server (`scan_template.php`)
+- Het tijdsbudget voor de bestandsscan hangt af van de tijdslimiet die de server toestaat: tussen 45 en 75 s, gewoonlijk 60 s (was vast 45 s).
+- Het inhoudsgeheugen verloopt per bestand na 23 tot 30 dagen, in plaats van voor alle bestanden uit één scan op dezelfde dag. Daardoor hoeft één scan niet meer alles tegelijk opnieuw in te lezen.
+
+### Scan die langer duurt dan de wachttijd telt als gestart (`start_scan.php`)
+- Een time-out bij het aanroepen van een scanscript werd niet herkend en als "gestart (HTTP 0)" gemeld: de uitkomst van elk verzoek wordt nu via `curl_multi_info_read()` gelezen.
+- Duurt een scan langer dan de 30 s die `start_scan.php` wacht, terwijl de verbinding met het scanscript wel tot stand kwam, dan staat er "gestart (scanscript na 30 s nog bezig)" in plaats van "⛔ Scan niet gestart". Het scanscript loopt op de site door en stuurt zijn resultaat zelf; komt dat niet aan, dan volgt na enkele minuten "⛔ Resultaat niet aangekomen" (sinds 1.47).
+
+### Eén algemene haak voor uitbreidingen (`index.php`, `uitbreidingen_functies.php`)
+- De indexpagina toont een knop voor elke map `uitbreidingen/<naam>/` met een bestand `<naam>.php`, in plaats van een vaste regel per uitbreiding. Tekst en icoon van de knop komen uit een optioneel `uitbreiding.json` (`{"knop": "...", "icoon": "..."}`), anders de mapnaam en 🧩.
+- Een uitbreiding kan met `kolom_website.php` (functie `<naam>KolomWebsite(PDO $pdo)`, die `[site_id => html]` teruggeeft) een extra regel in de kolom Website tonen.
+- Een fout in een uitbreiding wordt overgeslagen; de monitor werkt gewoon door.
+
+### Opruimen (`scan_template.php`)
+- Een `_scan_beheer/terugval_resultaat.txt` van een niet-uitgebrachte testversie wordt bij de volgende scan verwijderd.
+
+## 1.48 - 2026-12-01
 
 ### Scanscript stuurt naar de monitor eerst via IPv4 (`scan_template.php`)
 - De serverbeveiliging van de server waarop een monitor draait, zette de IPv6-adressen van de servers van een hostingpartij af en toe op "even controleren" en gaf dan een tussenpagina ("One moment, please") terug in plaats van `ontvang_scan.php`. Een script komt nooit door zo'n controle, waardoor het resultaat niet aankwam; via IPv4 kwamen dezelfde verzoeken gewoon aan.

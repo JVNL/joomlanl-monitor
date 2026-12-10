@@ -175,12 +175,36 @@ function bepaalAankomstUitUitvoer(string $inhoud): array
     if (strpos($blok, 'Naar monitor gestuurd') !== false) {
         return ['status' => 'aangekomen', 'reden' => null];
     }
+
+    // Sinds 1.49 meldt het scanscript via welk adres het de monitor probeerde te bereiken; dat komt achter de reden,
+    // zodat de tooltip bij "Resultaat niet aangekomen" laat zien welk adres vrijgegeven moet worden.
+    $verbinding = preg_match('/^Verbinding: (IPv[46]), vanaf (\S+) naar (\S+)/m', $blok, $mv)
+        ? " - via {$mv[1]} vanaf {$mv[2]}" : '';
+    $resultaat = bepaalAankomstReden($blok);
+    if ($resultaat['status'] === 'niet_aangekomen' && $verbinding !== '') {
+        $resultaat['reden'] .= $verbinding;
+    }
+    return $resultaat;
+}
+
+/**
+ * De reden uit het blok "=== MONITOR ===" van het scanscript (zie bepaalAankomstUitUitvoer()).
+ */
+function bepaalAankomstReden(string $blok): array
+{
     if (strpos($blok, 'kon monitor niet bereiken') !== false) {
         $detail = preg_match('/kon monitor niet bereiken \(([^)\n]{1,200})\)/', $blok, $m) ? ' (' . $m[1] . ')' : '';
         return ['status' => 'niet_aangekomen', 'reden' => 'de website kon de monitor niet bereiken' . $detail];
     }
     if (preg_match('/monitor gaf HTTP (\d+) terug/', $blok, $m)) {
-        return ['status' => 'niet_aangekomen', 'reden' => 'de monitor weigerde het resultaat (HTTP ' . $m[1] . ')'];
+        // Sinds 1.49: ook een stukje van het antwoord, want daarin staat vaak wie het verzoek weigerde (bv. de
+        // webserver of een beveiliging van de hostingpartij van de monitor).
+        $fragment = '';
+        if (preg_match('/Antwoord:\s*(.*?)(?:\n=== |\z)/s', substr($blok, (int) strpos($blok, $m[0])), $ma)) {
+            $fragment = trim(preg_replace('/\s+/', ' ', preg_replace('/<[^>]*>/', ' ', $ma[1])));
+            $fragment = $fragment !== '' ? ': "' . mb_substr($fragment, 0, 160) . '"' : '';
+        }
+        return ['status' => 'niet_aangekomen', 'reden' => 'de monitor weigerde het resultaat (HTTP ' . $m[1] . ')' . $fragment];
     }
     if (stripos($blok, 'Domein niet in monitor-database') !== false) {
         return ['status' => 'niet_aangekomen', 'reden' => 'de monitor herkende het domein van de website niet'];
@@ -269,9 +293,12 @@ function startScansParallel(array $sites, int $poging = 1, int $timeoutSeconden 
             CURLOPT_SSL_VERIFYHOST => false,
             CURLOPT_USERAGENT => SCAN_USER_AGENT,
         ]);
-        curl_multi_add_handle($multiHandle, $ch);
         $handles[$index] = $ch;
         $verversCodes[$index] = $verversCode;
+    }
+
+    foreach ($handles as $ch) {
+        curl_multi_add_handle($multiHandle, $ch);
     }
 
     // Alle verzoeken tegelijk laten lopen totdat ze allemaal klaar zijn.
@@ -283,16 +310,32 @@ function startScansParallel(array $sites, int $poging = 1, int $timeoutSeconden 
         }
     } while ($actief && $status === CURLM_OK);
 
+    // Sinds 1.49: de uitkomst per verzoek komt bij curl_multi alleen via curl_multi_info_read(); curl_errno() geeft
+    // voor een handle uit een multi-verzoek altijd 0. Daardoor werd een time-out (curl-fout 28) tot nu toe nooit
+    // herkend en als "gestart (HTTP 0)" gemeld.
+    $multiFoutcodes = [];
+    while (($info = curl_multi_info_read($multiHandle)) !== false) {
+        $sleutelHandle = is_object($info['handle']) ? spl_object_id($info['handle']) : (int) $info['handle'];
+        $multiFoutcodes[$sleutelHandle] = (int) $info['result'];
+    }
+
     $resultaten = [];
     foreach ($sites as $index => $site) {
         $domein = $site['domein'];
         $ch = $handles[$index];
-        $errno = curl_errno($ch);
-        $errstr = curl_error($ch);
+        $errno = $multiFoutcodes[is_object($ch) ? spl_object_id($ch) : (int) $ch] ?? curl_errno($ch);
+        $errstr = $errno !== 0 ? (curl_error($ch) !== '' ? curl_error($ch) : curl_strerror($errno)) : '';
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $inhoud = curl_multi_getcontent($ch);
 
-        if ($errno !== 0) {
+        if ($errno === 28 && (float) curl_getinfo($ch, CURLINFO_PRETRANSFER_TIME) > 0) {
+            // Sinds 1.49: time-out NA een geslaagde verbinding = het scanscript draait, maar is nog niet klaar (een grote
+            // site, of sinds 1.49 een ruimer tijdsbudget voor de bestandsscan). Het loopt op de site gewoon door en
+            // stuurt zijn resultaat zelf naar de monitor; komt dat niet aan, dan meldt de indexpagina dat aan de hand
+            // van scan_laatste_poging (sinds 1.47). Voorheen werd dit ten onrechte "⛔ Scan niet gestart".
+            $resultaten[$index] = "$domein: gestart (scanscript na {$timeoutSeconden} s nog bezig - het stuurt zijn resultaat zelf naar de monitor)";
+            $aankomst[$index] = ['status' => 'onbekend', 'reden' => null];
+        } elseif ($errno !== 0) {
             $resultaten[$index] = "$domein: FOUT ($errno: $errstr)";
         } elseif ($httpCode === 403 || $httpCode === 401) {
             $resultaten[$index] = "$domein: ⚠️ Toegang geweigerd (HTTP $httpCode) - dit wijst vaak op een .htaccess-bestand "
@@ -339,6 +382,9 @@ function startScansParallel(array $sites, int $poging = 1, int $timeoutSeconden 
                 $resultaten[$index] .= ' - ⚠️ resultaat niet aangekomen: ' . $aankomst[$index]['reden'];
             }
         }
+
+        // Sinds 1.49: hoe lang deze site erover deed, zodat te zien is welke site een scan van alle sites ophoudt.
+        $resultaten[$index] .= ' [' . number_format((float) curl_getinfo($ch, CURLINFO_TOTAL_TIME), 1, ',', '') . ' s]';
 
         curl_multi_remove_handle($multiHandle, $ch);
         if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
@@ -408,7 +454,9 @@ $aankomstPerSite = [];
 // verdacht_laatste_scan in ontvang_scan.php). Het resultaat komt al binnen terwijl deze pagina nog op de uitvoer
 // wacht; een tijdstip van ná de scans zou dus altijd later zijn dan de aankomst.
 $scanStartTijd = (string) $pdo->query("SELECT NOW()")->fetchColumn();
+$startMicrotijd = microtime(true);
 $log = startScansParallel($sites, 1, 30, $aankomstPerSite);
+$duurScans = microtime(true) - $startMicrotijd;
 
 // Sinds 1.43: per site bewaren of het scanscript gestart kon worden. Voorheen stond een mislukte start (bv. HTTP 403)
 // alleen in deze uitvoer, die je alleen ziet bij een handmatige scan. De indexpagina toonde dan gewoon het vorige
@@ -443,4 +491,5 @@ foreach ($sites as $index => $site) {
 }
 
 echo implode("\n", $log);
-echo "\n\n" . date('Y-m-d H:i:s') . " - scanscript aangeroepen op " . count($sites) . " site(s).\n";
+echo "\n\n" . date('Y-m-d H:i:s') . " - scanscript aangeroepen op " . count($sites) . " site(s), in "
+    . number_format($duurScans, 1, ',', '') . " s (inclusief eventuele herhaalpoging).\n";

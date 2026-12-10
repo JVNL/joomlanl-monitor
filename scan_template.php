@@ -4532,7 +4532,11 @@ function inhoudsgeheugenIsBekendSchoon(string $pad, string $handtekening): bool
 
     $delen = explode('|', $waarde, 2);
     $gecontroleerdOp = (int) ($delen[1] ?? 0);
-    if ($delen[0] !== $handtekening || (time() - $gecontroleerdOp) > INHOUDSGEHEUGEN_MAX_DAGEN * 86400) {
+    // Sinds 1.49 per bestand gespreid over 23 tot 30 dagen (vast per bestand, afgeleid van de sleutel). Voorheen
+    // verliepen alle bestanden die in dezelfde scan schoon waren bevonden op dezelfde dag, en moest één scan alles
+    // opnieuw inlezen - op een trage server met een onvolledige scan ("Scan afgerond voor N%") als gevolg.
+    $maxDagen = INHOUDSGEHEUGEN_MAX_DAGEN - (hexdec($sleutel[0]) % 8);
+    if ($delen[0] !== $handtekening || (time() - $gecontroleerdOp) > $maxDagen * 86400) {
         unset($inhoudsgeheugen['nieuw'][$sleutel]);
         return false;
     }
@@ -4606,6 +4610,23 @@ function inhoudsgeheugenBewaar(bool $scanVolledig): void
             @unlink($volledig);
         }
     }
+}
+
+/**
+ * Sinds 1.49: hoeveel seconden de bestandsscan (scanRecursief) mag duren. Was vast 45 s. Op een trage server kost
+ * alleen het doorlopen van alle mappen al zoveel tijd - ook als het inhoudsgeheugen vrijwel niets meer laat inlezen -
+ * dat de scan steeds net niet af kwam. Na de bestandsscan heeft de rest van het scanscript (extensies, Super Users,
+ * versturen) nog tijd nodig; daarom 60 s reserve onder de tijdslimiet die de server echt toestaat
+ * (set_time_limit(120) bovenaan, als de server dat toelaat), met 45 s als ondergrens (zoals voorheen) en 75 s als
+ * bovengrens. Bij de gebruikelijke 120 s wordt dat 60 s.
+ */
+function bepaalScanRecursieBudget(): int
+{
+    $limiet = (int) ini_get('max_execution_time');
+    if ($limiet <= 0) {
+        return 75; // geen tijdslimiet ingesteld
+    }
+    return max(45, min(75, $limiet - 60));
 }
 
 // ============================================================================
@@ -4764,7 +4785,11 @@ function scanRecursief($pad, &$backdoorVondsten, &$htaccessVondsten, &$mogelijkL
     static $totaalVerwerkteItems = 0;
     static $scanStartTijd = null;
     $maxTotaalTeVerwerken = 150000; // was 20.000: een grote site met een .htaccess in vrijwel elke map haalde dat al na 7 seconden (oktober 2026); de tijdsgrens hieronder is de eigenlijke bescherming tegen een time-out
-    $maxSecondenVoorRecursie = 45; // flink onder de set_time_limit(120) hierboven, zodat er ruim voldoende marge overblijft voor extensies/Super Users/het verzenden van het resultaat hierna
+    // Sinds 1.49 afhankelijk van de tijdslimiet die de server echt toestaat (was vast 45 s), zie bepaalScanRecursieBudget().
+    static $maxSecondenVoorRecursie = null;
+    if ($maxSecondenVoorRecursie === null) {
+        $maxSecondenVoorRecursie = bepaalScanRecursieBudget();
+    }
 
     if ($scanStartTijd === null) {
         $scanStartTijd = microtime(true);
@@ -6975,6 +7000,12 @@ function wachtOpAccountScanSlot(int $maxWachtSeconden): array
     return $resultaat;
 }
 
+// Sinds 1.49: een terugvalbestand van een niet-uitgebrachte testversie (bevat een volledig scanresultaat, onder een
+// vaste naam in de webroot) opruimen. Deze versie maakt zo'n bestand nooit aan.
+if (is_file($beheerMap . '/terugval_resultaat.txt')) {
+    @unlink($beheerMap . '/terugval_resultaat.txt');
+}
+
 echo "=== JOOMLA BACKDOOR-SCAN (v10) ===\n";
 echo "Domein: " . $domein . "\n";
 // De map die daadwerkelijk wordt gescand (kanoniek pad). Alle paden in de
@@ -7827,20 +7858,28 @@ function stuurScanresultaatNaarMonitor(string $json, int $maxSeconden): array
 }
 
 /**
- * Sinds 1.48: verzoeken van dit scanscript naar zijn eigen monitor gaan eerst via IPv4.
+ * Verzoeken van dit scanscript naar zijn eigen monitor (scanresultaat en controle op een nieuwe versie).
  *
- * Aanleiding: de serverbeveiliging (Imunify) van de server waarop een monitor draait, zette de IPv6-adressen van
- * de servers van een hostingpartij af en toe op "even controleren" en gaf dan een "One moment, please"-pagina
- * terug in plaats van ontvang_scan.php. Een script komt nooit door zo'n controle; via IPv4 kwamen dezelfde
- * verzoeken gewoon aan. Kan er via IPv4 geen verbinding worden gemaakt (geen IPv4-adres bij de site of de
- * monitor), dan volgt één poging op de gewone manier.
+ * Sinds 1.49: eerst op de gewone manier (IPv6 als site en monitor dat allebei hebben, anders IPv4). Wordt het
+ * verzoek via IPv6 geweigerd of komt er geen bruikbaar antwoord, dan volgt één poging via IPv4.
  *
- * @return array{antwoord: string|false, errno: int, fout: string, http: int, seconden: float}
+ * Geschiedenis: 1.48 stuurde altijd eerst via IPv4, omdat Imunify op de server van één monitor IPv6-adressen soms
+ * op "even controleren" zette (een "One moment, please"-pagina in plaats van ontvang_scan.php). Maar een andere
+ * hostingpartij begrenst verzoeken via IPv4 tot ongeveer 1 per 2 seconden per IP-adres (met een blokkade van een
+ * uur, HTTP 429), terwijl IPv6 daar niet begrensd is. Alle sites op een server delen één IPv4-adres, dus via IPv4
+ * kwamen daar de resultaten van "Scan en check sites" niet meer aan. Met deze volgorde werken beide.
+ *
+ * Een poging telt als mislukt bij een curl-fout, een HTTP-status buiten 200-299, of een antwoord dat een
+ * HTML-pagina is: de monitor zelf antwoordt altijd met platte tekst of JSON, een HTML-pagina komt dus van een
+ * beveiliging ertussen.
+ *
+ * @return array{antwoord: string|false, errno: int, fout: string, http: int, seconden: float, ip: string, lokaal_ip: string, eerdere_poging: string}
  */
 function doeMonitorVerzoek(string $url, array $opties): array
 {
-    $pogingen = defined('CURLOPT_IPRESOLVE') ? [CURL_IPRESOLVE_V4, CURL_IPRESOLVE_WHATEVER] : [null];
+    $pogingen = defined('CURLOPT_IPRESOLVE') ? [CURL_IPRESOLVE_WHATEVER, CURL_IPRESOLVE_V4] : [null];
     $resultaat = [];
+    $eerderePoging = '';
     foreach ($pogingen as $ipResolve) {
         $ch = curl_init($url);
         curl_setopt_array($ch, $opties);
@@ -7854,15 +7893,26 @@ function doeMonitorVerzoek(string $url, array $opties): array
             'fout' => curl_error($ch),
             'http' => (int) curl_getinfo($ch, CURLINFO_HTTP_CODE),
             'seconden' => round((float) curl_getinfo($ch, CURLINFO_TOTAL_TIME), 1),
+            // Sinds 1.49: via welk adres het verzoek liep (zie de regel "Verbinding:" in het blok "=== MONITOR ===").
+            'ip' => (string) curl_getinfo($ch, CURLINFO_PRIMARY_IP),
+            'lokaal_ip' => (string) curl_getinfo($ch, CURLINFO_LOCAL_IP),
+            'eerdere_poging' => $eerderePoging,
         ];
         if (PHP_VERSION_ID < 80000) { curl_close($ch); } // sinds PHP 8.0 zonder effect, in 8.5 deprecated
 
-        // Alleen opnieuw als er via IPv4 geen verbinding kwam: 6 = naam niet op te lossen (geen IPv4-adres),
-        // 7 = geen verbinding, 45 = netwerkinterface niet bruikbaar. Bij elke andere uitkomst, ook een time-out
-        // tijdens het versturen, blijft het bij deze poging.
-        if ($ipResolve !== CURL_IPRESOLVE_V4 || !in_array($resultaat['errno'], [6, 7, 45], true)) {
+        $wasIpv6 = strpos($resultaat['ip'], ':') !== false;
+        $begin = ltrim(substr((string) $antwoord, 0, 500));
+        $isHtmlPagina = $begin !== '' && ($begin[0] === '<' || stripos($begin, '<html') !== false);
+        $mislukt = $resultaat['errno'] !== 0 || $resultaat['http'] < 200 || $resultaat['http'] >= 300 || $isHtmlPagina;
+
+        // Alleen een tweede poging (via IPv4) als de eerste via IPv6 liep en mislukte. Liep de eerste al via IPv4,
+        // dan levert een tweede poging niets op en telt hij bij een begrenzing alleen extra mee.
+        if ($ipResolve !== CURL_IPRESOLVE_WHATEVER || !$wasIpv6 || !$mislukt) {
             break;
         }
+        $eerderePoging = 'na mislukte poging via IPv6: '
+            . ($resultaat['errno'] !== 0 ? "curl-fout {$resultaat['errno']}"
+                : "HTTP {$resultaat['http']}" . ($isHtmlPagina ? ', HTML-pagina in plaats van antwoord monitor' : ''));
     }
     return $resultaat;
 }
@@ -7897,6 +7947,16 @@ if ($monitorPoging['antwoord'] === false && (time() - $startTime) < 95) {
 
 $antwoord = $monitorPoging['antwoord'];
 $httpCode = $monitorPoging['http'];
+
+// Sinds 1.49: via welk adres het verzoek liep. Houdt een firewall of botbeveiliging op de server van de monitor het
+// verzoek tegen, dan is dit het adres (en de IP-versie) dat de hostingpartij van de monitor moet vrijgeven. Het
+// uitgaande adres van een server kan afwijken van het adres van de website zelf (zoals in het hostingoverzicht).
+if (($monitorPoging['ip'] ?? '') !== '') {
+    echo 'Verbinding: ' . (strpos($monitorPoging['ip'], ':') !== false ? 'IPv6' : 'IPv4')
+        . (($monitorPoging['lokaal_ip'] ?? '') !== '' ? ", vanaf {$monitorPoging['lokaal_ip']}" : '')
+        . " naar {$monitorPoging['ip']}"
+        . (($monitorPoging['eerdere_poging'] ?? '') !== '' ? " ({$monitorPoging['eerdere_poging']})" : '') . "\n";
+}
 
 if ($antwoord === false) {
     echo "❌ FOUT: kon monitor niet bereiken (curl-fout {$monitorPoging['errno']}: {$monitorPoging['fout']}, na {$monitorPoging['seconden']} s)\n";

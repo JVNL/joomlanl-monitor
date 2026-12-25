@@ -5084,6 +5084,25 @@ function scanRecursief($pad, &$backdoorVondsten, &$htaccessVondsten, &$mogelijkL
                         'grootte' => $grootteImages,
                     ];
                 }
+
+                // Sinds 1.50: PHP-uitvoerbaar bestand direct in media/ (niet in een submap). Joomla core zet daar alleen
+                // mappen en index.html neer, en extensies zetten hun bestanden altijd in een eigen submap (media/com_xxx/...).
+                // De regel voor media/.../js|css|images/ hierboven vangt dit niet. Aangetroffen (december 2026, na de
+                // YOOtheme-exploit): media/sys_19dcee.php en media/sys_7a5b9c.php, dezelfde webshells als in images/ en de
+                // website-root - alleen die in images/ werd gemeld.
+                if (preg_match('#^media/[^/]+$#i', $relatiefPad) && !isLegeIndexPhp($volledigPad)) {
+                    $grootteMedia = (int) @filesize($volledigPad);
+                    $backdoorVondsten[] = [
+                        'naam' => '/' . $relatiefPad,
+                        'reden' => 'PHP-uitvoerbaar bestand direct in de mediamap (media/' . ($grootteMedia === 0 ? ', 0 bytes' : '') . ') - Joomla en '
+                            . 'normale extensies zetten daar geen PHP neer (extensies gebruiken altijd een eigen submap); mogelijke webshell '
+                            . 'of ingang voor een volgende besmetting, VERDACHT',
+                        'risico' => 75,
+                        'bestandspad' => $volledigPad,
+                        'gewijzigd' => date('Y-m-d H:i', @filemtime($volledigPad) ?: time()),
+                        'grootte' => $grootteMedia,
+                    ];
+                }
             }
 
             // Back-uparchief of databasedump binnen de website-root, buiten de afgeschermde standaardmap van Akeeba Backup.

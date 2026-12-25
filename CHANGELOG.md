@@ -1,6 +1,6 @@
 # Wijzigingslogboek - Mijn Websites Monitor
 
-## 1.49 - 2026-12-10
+## 1.50 - 2026-12-25
 
 ### Eerst op de gewone manier versturen, IPv4 alleen als terugval (`scan_template.php`)
 - Sinds 1.48 stuurde het scanscript zijn resultaat (en de controle op een nieuwe versie) altijd eerst via IPv4. Een hostingpartij begrenst verzoeken via IPv4 tot ongeveer 1 per 2 seconden per IP-adres, met een blokkade van een uur (HTTP 429); via IPv6 niet. Alle sites op een server delen één IPv4-adres, dus bij "Scan en check sites" kwamen de resultaten van een monitor bij die hostingpartij niet meer aan.

@@ -389,6 +389,21 @@ if ($siteId) {
         echo "\nOK: geen Joomla-installatie op deze site - Joomla-versie en extensielijst gewist.";
     }
 
+    // Sinds 1.50: de Joomla-versie ook uit het scanresultaat halen (het "file"-record "joomla" uit #__extensions).
+    // haal_versies_op.php leest administrator/manifests/files/joomla.xml via HTTP en houdt bij een mislukte aanvraag
+    // de oude waarde vast (COALESCE). Blokkeert een .htaccess (bv. die van Admin Tools) dat bestand, dan bleef de
+    // monitor dus voor altijd de versie van vóór de blokkade tonen. Aangetroffen (december 2026): 6.2.0 getoond
+    // terwijl de site al op 6.2.2 stond.
+    if (!$geenJoomla && isset($data['geinstalleerde_extensies']) && is_array($data['geinstalleerde_extensies'])) {
+        foreach ($data['geinstalleerde_extensies'] as $extensie) {
+            if (($extensie['type'] ?? '') === 'file' && ($extensie['element'] ?? '') === 'joomla'
+                && preg_match('/^\d+\.\d+\.\d+$/', (string) ($extensie['versie'] ?? ''))) {
+                $pdo->prepare("UPDATE sites SET joomla_versie = ? WHERE id = ?")->execute([(string) $extensie['versie'], $siteId]);
+                break;
+            }
+        }
+    }
+
     if (isset($data['geinstalleerde_extensies']) && is_array($data['geinstalleerde_extensies'])) {
 
         // Volledig vervangen: eerst de oude lijst voor deze site weg, dan

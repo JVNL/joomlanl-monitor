@@ -1,6 +1,19 @@
 # Wijzigingslogboek - Mijn Websites Monitor
 
+## 1.51 - 2026-12-26
+
+### Joomla-versie ook uit het scanresultaat (`ontvang_scan.php`)
+- De Joomla-versie werd alleen bijgewerkt via `haal_versies_op.php`, dat `administrator/manifests/files/joomla.xml` via HTTP ophaalt. Mislukt dat, dan blijft de oude waarde staan. Blokkeert een .htaccess (bv. die van Admin Tools) dat bestand, dan bleef de monitor dus de versie van vóór de blokkade tonen. Aangetroffen (december 2026): 6.2.0 getoond terwijl de site al op 6.2.2 stond.
+- Bij elke scan neemt de monitor nu ook de versie over van het "file"-record `joomla` uit `#__extensions`, dat het scanscript al meestuurde.
+
 ## 1.50 - 2026-12-25
+
+### PHP-bestand direct in media/ wordt gemeld (`scan_template.php`)
+- Een PHP-uitvoerbaar bestand dat direct in `media/` staat (niet in een submap), wordt nu als verdacht gemeld (risico 75), net als in `images/`. Joomla core zet daar alleen mappen en `index.html` neer, en extensies gebruiken altijd een eigen submap.
+- Tot nu toe ving alleen de regel voor PHP in `media/.../js|css|images/...` iets in `media/`, zodat een bestand direct in `media/` niet werd gemeld. Aangetroffen (december 2026, na de YOOtheme-exploit): `media/sys_19dcee.php` en `media/sys_7a5b9c.php`, dezelfde webshells die in `images/` wel werden gemeld.
+- Een leeg `index.php` (0 bytes) wordt niet gemeld.
+
+## 1.49 - 2026-12-10
 
 ### Eerst op de gewone manier versturen, IPv4 alleen als terugval (`scan_template.php`)
 - Sinds 1.48 stuurde het scanscript zijn resultaat (en de controle op een nieuwe versie) altijd eerst via IPv4. Een hostingpartij begrenst verzoeken via IPv4 tot ongeveer 1 per 2 seconden per IP-adres, met een blokkade van een uur (HTTP 429); via IPv6 niet. Alle sites op een server delen één IPv4-adres, dus bij "Scan en check sites" kwamen de resultaten van een monitor bij die hostingpartij niet meer aan.

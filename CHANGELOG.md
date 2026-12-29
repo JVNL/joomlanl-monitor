@@ -1,5 +1,22 @@
 # Wijzigingslogboek - Mijn Websites Monitor
 
+## 1.52 - 2026-12-29
+
+### `auto_prepend_file` in een .user.ini, php.ini of .htaccess wordt gemeld (`scan_template.php`)
+- PHP laadt het bestand achter `auto_prepend_file` (of `auto_append_file`) bij elk verzoek. Eén zo'n regel geeft nu een melding (risico 85; in een .htaccess 75), met de naam van het geladen bestand en of het er nog staat. Leeg of `none` wordt niet gemeld.
+- Een firewall of beveiligingsdienst van een hostingpartij kan dit ook zelf gebruiken. Daar is bewust geen uitzondering voor; de melding zegt het erbij en kan op Vertrouwen.
+- Tot nu toe stond de `.user.ini` in de root op de lijst met vertrouwde namen, en keek de inhoudscontrole alleen naar twee of meer verzwakkende instellingen. Aangetroffen (december 2026, na de YOOtheme-exploit): een `.user.ini` met alleen een `auto_prepend_file` naar een bestand van de aanvaller, zonder melding.
+
+### Regels van een aanvaller in een verder normale .htaccess (`scan_template.php`)
+- Gemeld wordt nu, ook in de root: een `RewriteRule` die één los PHP-bestand (in de root, `images/`, `media/` of `tmp/`) altijd doorlaat, en een blokkade van de customizer/com_ajax met een uitzondering voor een vast IP-adres. `index.php` en scanscripts van de monitor tellen niet mee.
+- Deze controle gaat vóór de uitzondering voor een .htaccess van bekende extensies, zodat toegevoegde regels ook daar opvallen.
+
+### Kopie van een .htaccess niet meer als inloggegevens gemeld (`scan_template.php`)
+- Een kopie als `.htaccess.xxxbak` kreeg "INHOUD LIJKT OP INLOGGEGEVENS", doordat `Options +FollowSymlinks` en `Options -Indexes` op een gebruikersnaam met wachtwoord leken. Zo'n kopie wordt nu gemeld als kopie van een .htaccess (risico 35).
+
+### Help (`help.php`)
+- Hoofdstuk 11 aangevuld met deze controles.
+
 ## 1.51 - 2026-12-26
 
 ### Joomla-versie ook uit het scanresultaat (`ontvang_scan.php`)
